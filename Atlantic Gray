@@ -1,0 +1,76 @@
+import streamlit as st
+import pandas as pd
+import folium
+from streamlit_folium import st_folium
+
+# --- 1. SAYFA AYARLARI ---
+st.set_page_config(page_title="MarbleRisk Decision Support", layout="wide")
+st.title("Atlantic Grey - Dış Mekan Satış ve Risk Analizi")
+st.markdown("Bu sistem, NOAA'nın son 20 yıllık ASTM uyumlu Derin Donma-Çözünme (-4°C / +3°C) istatistiklerini ve 168 döngülük UZGE laboratuvar parçalanma sınırını baz alarak tahmini ticari ömür hesaplar.")
+
+# --- 2. VERİ TABANI (NOAA Örneklem Seti) ---
+# Gerçek uygulamada bu veriler NOAA GHCN-Daily veri setinden çekilen ana CSV dosyasından okunacaktır.
+data = {
+    'Branch_ID': ['254', '1005', '1000', '01', '118'],
+    'City': ['Charlotte', 'Atlanta', 'Sterling Heights', 'Metairie', 'West Nyack'],
+    'State': ['NC', 'GA', 'MI', 'LA', 'NY'],
+    'County': ['Mecklenburg', 'Fulton', 'Macomb', 'Jefferson', 'Rockland'],
+    'Latitude': [35.115, 33.805, 42.633, 29.984, 41.096],
+    'Longitude': [-80.884, -84.387, -83.030, -90.152, -73.969],
+    'Annual_Deep_Cycles': [18, 12, 68, 1, 55] # Yıllık ASTM uyumlu net donma-çözünme
+}
+df = pd.DataFrame(data)
+df['Location'] = df['Branch_ID'] + " - " + df['City'] + ", " + df['State']
+
+# --- 3. ALGORİTMA: ÖMÜR VE RİSK HESAPLAMA ---
+def analyze_risk(cycles):
+    lab_limit = 168 # UZGE patlama sınırı
+    
+    if cycles == 0:
+        return "20+ Yıl", "GÜVENLİ", "green", "Dış mekan, pool deck ve paving için tamamen uygundur."
+    
+    lifespan = lab_limit / cycles
+    
+    if lifespan >= 5.0:
+        return f"{lifespan:.1f} Yıl", "GÜVENLİ", "green", "2-5 yıllık ticari teamülleri karşılar. Dış mekan satışı yapılabilir."
+    elif lifespan >= 3.0:
+        return f"{lifespan:.1f} Yıl", "DİKKAT (SADECE İÇ MEKAN ÖNERİLİR)", "orange", "Taş ticari ömrünün alt sınırındadır. Yüzey pullanması (spalling) görülebilir. Dış mekan garantisi verilmemelidir."
+    else:
+        return f"{lifespan:.1f} Yıl", "YÜKSEK RİSK (SATMAYIN)", "red", "Taş bu iklimde 168 döngü sınırına çok hızlı ulaşır. Kütlesel parçalanma riski yüksektir. Dış mekan satışı YASAKTIR."
+
+# --- 4. KULLANICI ARAYÜZÜ (UI) ---
+col1, col2 = st.columns([1, 2])
+
+with col1:
+    st.subheader("Lokasyon Seçimi")
+    selected_loc = st.selectbox("Müşterinin / Şubenin Bulunduğu Bölgeyi Seçin:", df['Location'])
+    
+    # Seçilen bölgenin verilerini filtrele
+    branch_data = df[df['Location'] == selected_loc].iloc[0]
+    
+    lifespan, status, color, advice = analyze_risk(branch_data['Annual_Deep_Cycles'])
+    
+    # Sonuç Kartı
+    st.markdown(f"### Karar: <span style='color:{color}'>{status}</span>", unsafe_allow_html=True)
+    st.metric(label="Yıllık Derin Donma-Çözünme Döngüsü", value=f"{branch_data['Annual_Deep_Cycles']} Döngü")
+    st.metric(label="Tahmini Yapısal Ömür", value=lifespan)
+    
+    st.info(f"**Satış Stratejisi:** {advice}")
+
+# --- 5. HARİTALAMA (Folium) ---
+with col2:
+    st.subheader("Bölgesel Risk Haritası")
+    m = folium.Map(location=[branch_data['Latitude'], branch_data['Longitude']], zoom_start=11)
+    
+    # Seçilen ilçeyi vurgula
+    folium.CircleMarker(
+        location=[branch_data['Latitude'], branch_data['Longitude']],
+        radius=25,
+        color=color,
+        fill=True,
+        fill_color=color,
+        fill_opacity=0.4,
+        tooltip=f"{branch_data['County']} County - {status}"
+    ).add_to(m)
+    
+    st_folium(m, width=700, height=400)
